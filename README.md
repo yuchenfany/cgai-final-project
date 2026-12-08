@@ -41,10 +41,6 @@ The final output will be a single, carefully composed cinematic render emphasizi
 | Atmosphere | Blue-gray mist |
 | Highlights | Soft white / cyan |
 
-### Mood
-
-The intended mood is peaceful, surreal, and slightly melancholic: a journey through an endless ocean, where the destination is unknown.
-
 ## 3. Scene Composition
 
 ### Main Subject: The Train
