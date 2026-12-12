@@ -1,0 +1,26 @@
+{
+  "name": "cgai-final-project",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "@react-three/fiber": "^8.17.9",
+    "@types/three": "^0.169.0",
+    "next": "^14.2.23",
+    "react": "^18",
+    "react-dom": "^18",
+    "three": "^0.169.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/react": "^18",
+    "@types/react-dom": "^18",
+    "glslify-loader": "^2.0.0",
+    "raw-loader": "^4.0.2",
+    "typescript": "^5"
+  }
+}
