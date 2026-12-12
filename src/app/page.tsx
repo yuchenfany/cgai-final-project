@@ -8,8 +8,10 @@ import vertexShader from './vertex.glsl';
 import fragmentShader from './fragment.glsl';
 
 const Scene = () => {
+  //// add ?t=5.3 to the URL to start the animation at that time (handy for picking a still)
+  const startTime = Number(new URLSearchParams(window.location.search).get('t')) || 0;
   const uniforms = useRef({
-    iTime: { value: 0 },
+    iTime: { value: startTime },
     iResolution: { value: new THREE.Vector2(1, 1) },
   }).current;
 

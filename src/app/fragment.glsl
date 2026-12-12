@@ -22,7 +22,16 @@ const float CAM_FOCAL = 1.8;
 //// waves
 const float WAVE_AMP = 0.65;            //// overall wave height multiplier
 const float WAVE_SPEED = 1.0;           //// how fast the wave shapes evolve
-const float TRAIN_SPEED = 2.5;          //// train moves toward -x; the camera follows it
+
+//// train motion: the camera stays put and the train drives through the frame toward -x,
+//// entering from the right and looping once it has left on the left
+const float TRAIN_SPEED = 3.0;          //// world units per second
+const float TRAIN_START_X = 16.0;       //// train offset at the start of each loop
+const float TRAIN_TRAVEL = 44.0;        //// distance covered before the loop restarts
+
+//// splash
+const float SPLASH_AMOUNT = 1.0;        //// 0 = no spray, 1 = default
+const float GRAVITY = 9.8;
 
 //// palette (display colors, no tone mapping)
 const vec3 WATER_DEEP = vec3(0.15, 0.54, 0.70);
@@ -39,6 +48,11 @@ const vec3 SUN_DIR = normalize(vec3(-0.45, 0.75, -0.5));
 /////////////////////////////////////////////////////
 //// noise
 /////////////////////////////////////////////////////
+
+float hash1(float n)
+{
+    return fract(sin(n * 127.1) * 43758.5453);
+}
 
 float hash(vec2 p)
 {
@@ -76,9 +90,18 @@ float fbm(vec2 p)
 //// and to the TRUCK_* contact points below.
 /////////////////////////////////////////////////////
 
-//// where the wheels touch the water (x positions along the train, z = 0)
+//// where the wheels touch the water (x positions in the train's own frame, z = 0)
 const float TRUCK_FRONT_X = -2.3;
 const float TRUCK_REAR_X = 12.0;
+
+//// current train offset along x, set once per pixel in mainImage
+float gTrainX = 0.0;
+
+//// world xz -> the train's own frame
+vec2 toTrain(vec2 xz)
+{
+    return xz - vec2(gTrainX, 0.0);
+}
 
 float sdfRoundBox(vec3 p, vec3 c, vec3 b, float r)
 {
@@ -88,7 +111,8 @@ float sdfRoundBox(vec3 p, vec3 c, vec3 b, float r)
 
 float sdfTrain(vec3 p)
 {
-    //// body: front at x = -4.2, runs off the right edge of the frame
+    p.x -= gTrainX;
+    //// body: front at x = -4.2, 19.2 long
     float body = sdfRoundBox(p, vec3(5.4, 2.20, 0.0), vec3(9.6, 1.85, 1.4), 0.25);
     //// wheel blocks reaching down into the water
     float truck1 = sdfRoundBox(p, vec3(TRUCK_FRONT_X, 0.3, 0.0), vec3(1.0, 0.45, 1.2), 0.1);
@@ -164,11 +188,11 @@ float truckDist(vec2 xz, float truckX)
     return length(max(d, 0.0));
 }
 
-//// wave height. xz is in the train frame; the water itself slides past in +x
+//// wave height at a world position
 float waveHeight(vec2 xz)
 {
     float t = iTime * WAVE_SPEED;
-    vec2 q = xz + vec2(TRAIN_SPEED * iTime, 0.0);          //// water frame
+    vec2 q = xz;
 
     float h = 0.0;
 
@@ -186,7 +210,7 @@ float waveHeight(vec2 xz)
     for(int i = 0; i < 2; i++)
     {
         float tx = (i == 0) ? TRUCK_FRONT_X : TRUCK_REAR_X;
-        vec2 r = xz - vec2(tx, 0.0);
+        vec2 r = toTrain(xz) - vec2(tx, 0.0);
         r.x = (r.x > 0.0) ? r.x * 0.35 : r.x;              //// stretch the ripples backward
         float d = length(r * vec2(1.0, 1.3));
         h += 0.035 * sin(d * 5.0 - t * 5.0) * exp(-d * 0.55);
@@ -206,27 +230,80 @@ vec3 waveNormal(vec2 xz, float dist)
     return normalize(vec3(-slope.x, 1.0, -slope.y));
 }
 
-//// white water around the wheels and the thin wash line along the train
+//// white water on the surface: churning foam at the wheels and the trail they leave behind
 float foamMask(vec2 xz)
 {
     float t = iTime;
-    vec2 q = xz + vec2(TRAIN_SPEED * t, 0.0);
-    float n = fbm(vec2(q.x * 1.3, q.y * 4.0) + vec2(0.0, t * 0.3));
+    vec2 l = toTrain(xz);
+
+    //// trail noise is fixed to the water, so foam stays where it was laid down and fades
+    float trail = fbm(vec2(xz.x * 1.3, xz.y * 4.0) + vec2(0.0, t * 0.3));
+    //// churn noise rides with the train and streams backward past the wheels
+    float churn = fbm(vec2(l.x * 2.2 - t * 3.5, l.y * 5.0 + t * 0.6));
 
     float foam = 0.0;
     for(int i = 0; i < 2; i++)
     {
         float tx = (i == 0) ? TRUCK_FRONT_X : TRUCK_REAR_X;
-        //// splash right at the wheels
-        float d = truckDist(xz, tx);
-        foam += smoothstep(0.55, 0.0, d) * smoothstep(0.30, 0.62, n + 0.25);
-        //// streak dragged out behind the wheels on the camera side
-        vec2 r = xz - vec2(tx, -1.55);
+
+        //// boiling splash right at the wheels; its reach pulses
+        float d = truckDist(l, tx);
+        float reach = 0.55 + 0.18 * sin(t * 7.0 + float(i) * 2.0) + 0.10 * sin(t * 11.3);
+        foam += smoothstep(reach, 0.0, d) * smoothstep(0.28, 0.60, churn + 0.22);
+
+        //// streak left behind the wheels on the camera side
+        vec2 r = l - vec2(tx, -1.55);
         float along = smoothstep(-1.4, 0.0, r.x) * exp(-max(r.x, 0.0) * 0.16);
         float across = exp(-r.y * r.y * 9.0);
-        foam += along * across * smoothstep(0.40, 0.66, n);
+        foam += along * across * smoothstep(0.40, 0.66, mix(trail, churn, exp(-max(r.x, 0.0) * 0.8)));
     }
     return clamp(foam, 0.0, 1.0);
+}
+
+//// spray thrown up by the wheels: droplets on ballistic arcs, re-launched in a loop.
+//// returns how much white to lay over the pixel (0..1)
+float splashSpray(vec3 ro, vec3 rd)
+{
+    const int N = 30;
+    float alpha = 0.0;
+    for(int i = 0; i < 2; i++)
+    {
+        float tx = (i == 0) ? TRUCK_FRONT_X : TRUCK_REAR_X;
+        for(int j = 0; j < N; j++)
+        {
+            float id = float(j) + float(i) * 53.0;
+
+            //// launch speed is fixed per droplet so its flight time is known up front
+            bool clump = j < 7;                              //// a few big, low blobs of foam
+            float vy = clump ? 1.2 + 1.0 * hash1(id * 1.7) : 2.0 + 2.6 * hash1(id * 1.7);
+            float life = 2.0 * vy / GRAVITY;                 //// time until it falls back to y = 0
+
+            float tt = iTime / life + hash1(id * 3.1);
+            float cycle = floor(tt);
+            float age = fract(tt) * life;
+
+            //// everything else is re-rolled on each launch
+            float h1 = hash(vec2(id, cycle));
+            float h2 = hash(vec2(cycle, id + 11.0));
+            float h3 = hash(vec2(id + 5.0, cycle + 3.0));
+
+            //// leaves from one of the two wheels, on the camera side of the train
+            float wheel = (h1 < 0.5) ? -0.6 : 0.6;
+            vec3 emit = vec3(gTrainX + tx + wheel + (h2 - 0.5) * 0.4, 0.0, -1.5 - h3 * 0.2);
+            //// in the train's frame the spray drifts backward (+x) and out toward the camera
+            vec3 vel = vec3(TRAIN_SPEED * (0.30 + 0.55 * h2), vy, -(0.3 + 1.3 * h3));
+            vec3 pos = emit + vel * age - vec3(0.0, 0.5 * GRAVITY * age * age, 0.0);
+
+            float radius = clump ? 0.13 + 0.09 * h1 : 0.035 + 0.05 * h3;
+            radius *= 1.0 - 0.45 * (age / life);             //// thins out as it flies
+
+            //// soft disc where the view ray passes the droplet
+            vec3 d = pos - ro;
+            float miss = length(d - rd * dot(d, rd));
+            alpha = max(alpha, smoothstep(radius, radius * 0.45, miss));
+        }
+    }
+    return alpha * SPLASH_AMOUNT;
 }
 
 vec3 shadeOcean(vec3 ro, vec3 rd, float dist)
@@ -257,7 +334,7 @@ vec3 shadeOcean(vec3 ro, vec3 rd, float dist)
     }
 
     //// bands of open water cut horizontally through the train's reflection
-    vec2 q = p.xz + vec2(TRAIN_SPEED * iTime, 0.0);
+    vec2 q = p.xz;
     float streak = fbm(vec2(q.x * 0.12, q.y * 2.4) + vec2(0.0, iTime * 0.15));
     trainMix *= mix(0.30, 1.0, smoothstep(0.36, 0.56, streak));
 
@@ -295,6 +372,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
     vec3 right = vec3(1.0, 0.0, 0.0);
     vec3 up = cross(fwd, right);
     vec3 ro = CAM_POS;
+
+    //// where the train is right now
+    gTrainX = TRAIN_START_X - mod(iTime * TRAIN_SPEED, TRAIN_TRAVEL);
     vec3 rd = normalize(uv.x * right + uv.y * up + CAM_FOCAL * fwd);
 
     //// water plane y = 0
@@ -314,6 +394,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
     {
         col = skyColor(rd, 1.0);
     }
+
+    //// spray sits in front of everything else near the wheels
+    col = mix(col, FOAM_COLOR, splashSpray(ro, rd));
 
     fragColor = vec4(col, 1.0);
 }
