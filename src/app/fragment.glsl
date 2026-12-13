@@ -20,21 +20,24 @@ struct TrainHit {
 // PART 0: SETUP
 // train geometry, in the train's own model units
 const int CAR_COUNT = 2;
-const float CAR_SPACING = 5.48;
+const float CAR_HALF_LENGTH = 3.28;
+const float CAR_EXTENSION = CAR_HALF_LENGTH - 2.60;
+const float CAR_SPACING = 2.0 * CAR_HALF_LENGTH + .28;
 const float WHEEL_RADIUS = 0.225;
 const float WHEEL_HEIGHT = 0.19;
-const float BOGIE_X = 1.73;
+const float BOGIE_X = 1.73 + CAR_EXTENSION;
 const float AXLE_SPACING = 0.50;
 
 const float TRAIN_SCALE = 2.1;
-const float TRAIN_SPEED = 6.0;          //// world units per second, toward -x
+const float TRAIN_SPEED = 6.6;          //// world units per second, toward -x
 const float TRAIN_START_X = 18.5;       //// world x of the first car's centre when a loop starts
 //// world distance covered before the loop restarts: far enough for the last car to leave the frame
-const float TRAIN_TRAVEL = TRAIN_START_X + 13.0 + (float(CAR_COUNT - 1) * CAR_SPACING + 2.6) * TRAIN_SCALE;
+const float TRAIN_TRAVEL = TRAIN_START_X + 13.0 + (float(CAR_COUNT - 1) * CAR_SPACING + CAR_HALF_LENGTH) * TRAIN_SCALE;
 
 // camera
-const vec3 CAM_POS = vec3(0.0, 4.4, -16.0);
-const float CAM_PITCH = 0.176;          //// radians, downward
+const vec3 CAM_POS = vec3(0.0, 2.35, -16.0);
+const float CAM_SPEED = .5 * TRAIN_SPEED;
+const float CAM_PITCH = 0.09233;        // horizon one-third from the top at CAM_FOCAL = 1.8
 const float CAM_FOCAL = 1.8;
 
 //// waves
@@ -56,12 +59,12 @@ const vec3 CLOUD_SHADE = vec3(0.68, 0.67, 0.70);
 
 //// volumetric clouds: a slab of cloud high above the sea, far from the camera
 const float CLOUD_BASE = 30.0;          //// height of the flat cloud bottoms
-const float CLOUD_TOP = 110.0;          //// highest the cloud tops can reach
+const float CLOUD_TOP = 95.0;          //// highest the cloud tops can reach
 const float CLOUD_MAX_DIST = 1300.0;    //// how far along a ray clouds are sampled
 const float CLOUD_FREQ = 0.0060;        //// smaller = bigger cloud shapes
 const float CLOUD_COVER = 0.52;         //// 0 = clear sky, 1 = overcast
-const float CLOUD_SIGMA = 1.2;          //// extinction per unit density: higher = more opaque
-const float CLOUD_DRIFT = 1.5;          //// wind speed along x, world units per second
+const float CLOUD_SIGMA = 0.9;          //// extinction per unit density: higher = more opaque
+const float CLOUD_DRIFT = 2.0;          //// wind speed along x, world units per second
 const vec3 FOAM_COLOR = vec3(0.93, 0.97, 0.96);
 
 //// toward the sun; negative z is the camera's side of the train
@@ -103,8 +106,13 @@ float fbm(vec2 p)
 }
 
 // PART 1: TRAIN
+float shotTime(float time) {
+    // Use relative speed so the rear clears the moving camera before reset.
+    return mod(time, TRAIN_TRAVEL / (TRAIN_SPEED - CAM_SPEED));
+}
+
 float trainPosition(float time) {
-    return (TRAIN_START_X - mod(time * TRAIN_SPEED, TRAIN_TRAVEL)) / TRAIN_SCALE;
+    return (TRAIN_START_X - shotTime(time) * TRAIN_SPEED) / TRAIN_SCALE;
 }
 
 float trainCarIndex(float trainX) {
@@ -192,22 +200,29 @@ void trainPassenger(inout TrainHit hit, vec3 p, float windowX, float seed) {
 
 TrainHit mapTrainCar(vec3 p, float car, bool hasCab, bool includeGlass) {
     vec3 side = vec3(p.xy, abs(p.z));
-    float body = trainRoundedBox(p - vec3(0, 1.02, 0), vec3(2.60, .66, .55), .15);
-    float cabSlope = (-p.x - 2.55 + .41 * (p.y - .49)) / sqrt(1.0 + .41 * .41);
+    float body = trainRoundedBox(p - vec3(0, 1.02, 0), vec3(CAR_HALF_LENGTH, .66, .55), .15);
+    float cabSlope = (-p.x - (2.55 + CAR_EXTENSION) + .41 * (p.y - .49)) / sqrt(1.0 + .41 * .41);
     if (hasCab) body = max(body, cabSlope);
 
     // Hollow the cabin, leaving walls, a floor and a ceiling.
     float cabin = trainRoundedBox(p - vec3(.04, 1.13, 0),
-                                 vec3(2.37, .44, .43), .065);
+                                 vec3(2.37 + CAR_EXTENSION, .44, .43), .065);
     body = max(body, -cabin);
 
-    float windowIndex = clamp(floor((p.x + 1.55) / .86), 0.0, 3.0);
-    float windowX = -1.12 + windowIndex * .86;
-    bool cab = hasCab && p.x < -1.64;
-    bool isDoor = p.x > 1.89;
-    if (cab) windowX = -1.97;
-    if (isDoor) windowX = 2.16;
-    float width = isDoor ? .151 : (cab ? .229 : .343);
+    // Add a fifth pane at the existing width and spacing.
+    float windowIndex = clamp(floor(p.x / .86 + 2.5), 0.0, 4.0);
+    float windowX = (windowIndex - 2.0) * .86;
+    // Leave a little extra space between the cab-side door and its nearest panes.
+    if (hasCab) windowX += .04 * max(2.0 - windowIndex, 0.0);
+    float endDoorX = 2.49;
+    float frontDoorX = hasCab ? -2.28 : -endDoorX;
+    float doorX = p.x < 0.0 ? frontDoorX : endDoorX;
+    bool cab = hasCab && p.x < -2.51;
+    bool frontDoor = hasCab ? (!cab && p.x < -2.095) : p.x < -2.16;
+    bool isDoor = frontDoor || p.x > 2.16;
+    if (cab) windowX = -2.70;
+    if (isDoor) windowX = doorX;
+    float width = isDoor ? .151 : (cab ? .125 : .343);
     float height = isDoor ? .190 : .225;
     vec3 aperture = p - vec3(windowX, 1.29, 0);
     if (cab) aperture.x -= .24 * (p.y - 1.29);
@@ -216,16 +231,21 @@ TrainHit mapTrainCar(vec3 p, float car, bool hasCab, bool includeGlass) {
     vec3 pane = vec3(aperture.xy, abs(p.z) - .55);
     float frame = trainRoundedBox(pane, vec3(width + .023, height + .023, .038), .027);
     float opening = trainRoundedBox(pane, vec3(width - .027, height - .027, .073), .034);
-    trainUnion(hit, max(frame, -opening), 2);
+    frame = max(frame, -opening);
+    if (cab) frame = max(frame, cabSlope);
+    trainUnion(hit, frame, 2);
     if (includeGlass) {
-        trainUnion(hit, trainRoundedBox(pane + vec3(0, 0, .016),
-                   vec3(width - .020, height - .020, .008), .007), 3);
+        float glass = trainRoundedBox(pane + vec3(0, 0, .016),
+                                     vec3(width - .020, height - .020, .008), .007);
+        if (cab) glass = max(glass, cabSlope);
+        trainUnion(hit, glass, 3);
     }
 
-    vec3 door = side - vec3(2.16, 1.04, .545);
-    float doorPanel = trainRoundedBox(door, vec3(.224, .474, .027), .022);
+    vec3 door = side - vec3(doorX, 1.04, .545);
+    float doorHalfWidth = hasCab && doorX < 0.0 ? .184 : .224;
+    float doorPanel = trainRoundedBox(door, vec3(doorHalfWidth, .474, .027), .022);
     trainUnion(hit, max(doorPanel, -cutout), 8);
-    trainUnion(hit, trainRoundedBox(door - vec3(.135, -.047, .031),
+    trainUnion(hit, trainRoundedBox(door - vec3(p.x < 0.0 ? -.135 : .135, -.047, .031),
                vec3(.041, .015, .015), .012), 5);
 
     // Riders are evaluated only for transmission rays.
@@ -236,15 +256,15 @@ TrainHit mapTrainCar(vec3 p, float car, bool hasCab, bool includeGlass) {
         }
     }
 
-    float roof = trainRoundedBox(p - vec3(0, 1.65, 0), vec3(2.59, .173, .566), .166);
+    float roof = trainRoundedBox(p - vec3(0, 1.65, 0), vec3(2.59 + CAR_EXTENSION, .173, .566), .166);
     if (hasCab) roof = max(roof, cabSlope);
     trainUnion(hit, roof, 4);
     trainUnion(hit, trainRoundedBox(p - vec3(.55, 1.82, 0),
                vec3(.78, .073, .24), .056), 4);
     trainUnion(hit, trainRoundedBox(side - vec3(0, .986, .544),
-               vec3(2.47, .028, .025), .018), 5);
+               vec3(2.47 + CAR_EXTENSION, .028, .025), .018), 5);
     trainUnion(hit, trainRoundedBox(p - vec3(0, .38, 0),
-               vec3(2.31, .145, .35), .06), 6);
+               vec3(2.31 + CAR_EXTENSION, .145, .35), .06), 6);
 
     vec3 bogie = vec3(abs(p.x) - BOGIE_X, p.y - .35, abs(p.z) - .38);
     trainUnion(hit, trainRoundedBox(bogie, vec3(.47, .10, .106), .056), 6);
@@ -253,7 +273,7 @@ TrainHit mapTrainCar(vec3 p, float car, bool hasCab, bool includeGlass) {
     trainUnion(hit, trainCylinder(wheel - vec3(0, 0, .104), .158, .019), 7);
     trainUnion(hit, trainCylinder(wheel - vec3(0, 0, .123), .052, .015), 6);
     if (hasCab) {
-        vec3 lamp = p - vec3(-2.43, .78, .13);
+        vec3 lamp = p - vec3(-2.43 - CAR_EXTENSION, .78, .13);
         trainUnion(hit, trainCylinder(lamp.yzx, .098, .045), 5);
     }
     return hit;
@@ -266,7 +286,7 @@ TrainHit mapTrainLayer(vec3 worldPosition, float time, bool includeGlass) {
     bool rearCar = car == float(CAR_COUNT - 1);
     if (rearCar) carPosition.x = -carPosition.x;
     TrainHit hit = mapTrainCar(carPosition, car, car == 0.0 || rearCar, includeGlass);
-    // Query the nearest coupler, bounded to the nine gaps.
+    // Query the nearest coupler, bounded to the gaps between carriages.
     float gap = clamp(floor(p.x / CAR_SPACING), 0.0, float(CAR_COUNT - 2));
     trainUnion(hit, trainRoundedBox(p - vec3((gap + .5) * CAR_SPACING, .36, 0),
                vec3(.35, .082, .12), .04), 6);
@@ -329,7 +349,10 @@ TrainHit traceTrain(vec3 origin, vec3 direction, float time, bool includeGlass, 
 // on the camera side of the train, with X/Y placing it upper left.
 const vec3 TRAIN_SUN = SUN_DIR;
 const float SHADOW_POLE_Z = -4.8; // On the camera side of the train.
-const float SHADOW_POLE_HEIGHT = 7.2;
+const float SHADOW_POLE_HEIGHT = 8.4;
+// Repeat the fixed poles along the route, in train model units.
+const float SHADOW_POLE_SPACING = 7.05;
+const float SHADOW_POLE_RADIUS = .21;
 
 float trainSunVisibility(vec3 p) {
     // Look from the train toward the sun and intersect the line of
@@ -337,10 +360,9 @@ float trainSunVisibility(vec3 p) {
     // shadow shift across surfaces with different depths.
     float distanceToPoles = (SHADOW_POLE_Z - p.z) / TRAIN_SUN.z;
     vec2 projected = p.xy + distanceToPoles * TRAIN_SUN.xy;
-    float pole1 = abs(projected.x + 7.0) - .24;
-    float pole2 = abs(projected.x + 3.0) - .18;
-    float pole3 = abs(projected.x - 1.2) - .22;
-    float horizontalEdge = min(pole1, min(pole2, pole3));
+    float nearestPoleX = SHADOW_POLE_SPACING
+        * floor(projected.x / SHADOW_POLE_SPACING + .5);
+    float horizontalEdge = abs(projected.x - nearestPoleX) - SHADOW_POLE_RADIUS;
     float verticalEdge = max(-projected.y, projected.y - SHADOW_POLE_HEIGHT);
     float edge = max(horizontalEdge, verticalEdge);
     float penumbra = .035 + .021 * max(distanceToPoles, 0.0);
@@ -371,8 +393,8 @@ vec2 toTrain(vec2 xz)
 bool trainBounds(vec3 o, vec3 d, float time)
 {
     float x0 = trainPosition(time);
-    vec3 lo = vec3(x0 - 2.75, -0.06, -0.63);
-    vec3 hi = vec3(x0 + float(CAR_COUNT - 1) * CAR_SPACING + 2.75, 2.0, 0.63);
+    vec3 lo = vec3(x0 - CAR_HALF_LENGTH - .15, -0.06, -0.63);
+    vec3 hi = vec3(x0 + float(CAR_COUNT - 1) * CAR_SPACING + CAR_HALF_LENGTH + .15, 2.0, 0.63);
     vec3 dd = d + vec3(1.0e-6) * (1.0 - step(vec3(1.0e-6), abs(d)));
     vec3 t0 = (lo - o) / dd;
     vec3 t1 = (hi - o) / dd;
@@ -496,7 +518,7 @@ float cloudDensity(vec3 p, int octaves)
     float h = (p.y - CLOUD_BASE) / (CLOUD_TOP - CLOUD_BASE);
     if(h < 0.0 || h > 1.0) return 0.0;
 
-    vec3 q = p * CLOUD_FREQ + vec3(iTime * CLOUD_DRIFT * CLOUD_FREQ, 0.0, 0.0);
+    vec3 q = p * CLOUD_FREQ + vec3(-iTime * CLOUD_DRIFT * CLOUD_FREQ, 0.0, 0.0);
     q.y *= 1.3;
 
     float n = 0.0;
@@ -745,8 +767,8 @@ vec3 shadeOcean(vec3 ro, vec3 rd, float dist)
     float spec = pow(max(dot(r, SUN_DIR), 0.0), 220.0);
     col += vec3(1.0, 0.98, 0.92) * spec * 0.35;
 
-    float trainFront = gTrainX - 2.6 * TRAIN_SCALE;
-    float trainRear = gTrainX + (float(CAR_COUNT - 1) * CAR_SPACING + 2.6) * TRAIN_SCALE;
+    float trainFront = gTrainX - CAR_HALF_LENGTH * TRAIN_SCALE;
+    float trainRear = gTrainX + (float(CAR_COUNT - 1) * CAR_SPACING + CAR_HALF_LENGTH) * TRAIN_SCALE;
     float footprint = max(abs(p.z) - 1.15, max(trainFront - p.x, p.x - trainRear));
     float under = smoothstep(1.2, -0.3, footprint);
     col *= 1.0 - 0.15 * under;
@@ -769,7 +791,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
     vec3 fwd = vec3(0.0, -sin(CAM_PITCH), cos(CAM_PITCH));
     vec3 right = vec3(1.0, 0.0, 0.0);
     vec3 up = cross(fwd, right);
-    vec3 ro = CAM_POS;
+    vec3 ro = CAM_POS - vec3(CAM_SPEED * shotTime(iTime), 0.0, 0.0);
 
     gTrainX = trainPosition(iTime) * TRAIN_SCALE;
     vec3 rd = normalize(uv.x * right + uv.y * up + CAM_FOCAL * fwd);
