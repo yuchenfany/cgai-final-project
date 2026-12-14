@@ -16,8 +16,7 @@ For the sky and clouds, we use volumetric ray tracing adapted from Assignment 3A
 
 
 ## Contributions
-We highlighted each team member's contributions below: 
-1. Yuchen: Implemented the background, consisting of the ocean, sky, and clouds. For the ocean, I used volumetric rendering for the clouds, 
-2. Hao: 
+We highlight each team member's contributions below: 
+1. Yuchen: Implemented the background, consisting of the ocean, sky, and clouds. I also worked on the wheel interaction between the train's wheels and the ocean, consisting of the spray droplets. 
 
-We both contributed equally to the technical explanation. 
+We both contributed equally to the project planning and technical explanation. 

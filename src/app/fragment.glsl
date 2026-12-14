@@ -562,7 +562,7 @@ vec4 sampleCloud(vec3 p, bool detailed)
     //// cheap version lights by height only; the detailed one marches toward the sun
     float lightT = detailed ? cloudLightmarch(p) : smoothstep(0.0, 0.55, h);
     vec3 rgb = mix(CLOUD_SHADE, CLOUD_LIT, lightT);
-    rgb *= mix(0.90, 1.0, smoothstep(0.0, 0.4, h));        //// slightly darker flat bases
+    rgb *= mix(0.90, 1.0, smoothstep(0.0, 0.4, h));
     return vec4(rgb, dens * CLOUD_SIGMA);
 }
 
